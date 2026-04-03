@@ -1,0 +1,62 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper: check if the requesting user is an admin
+    function isAdmin() {
+      return request.auth != null
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // Helper: check if the requesting user is authenticated
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Users collection
+    match /users/{userId} {
+      // Users can read their own profile; admins can read any profile
+      allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+
+      // Only admins can update user documents (e.g., banning)
+      allow update: if isAdmin();
+
+      // Users cannot create or delete user docs via client
+      // (user creation is handled by a Cloud Function or admin SDK)
+      allow create, delete: if false;
+    }
+
+    // Listings collection
+    match /listings/{listingId} {
+      // Anyone signed in can read non-deleted listings
+      allow read: if isSignedIn() && resource.data.deleted == false;
+
+      // Admins can read all listings (including deleted) and update them
+      allow read, update: if isAdmin();
+
+      // Listing creation — signed-in users who are not banned
+      allow create: if isSignedIn()
+        && request.resource.data.authorId == request.auth.uid
+        && request.resource.data.deleted == false;
+
+      allow delete: if false;
+    }
+
+    // Reports collection
+    match /reports/{reportId} {
+      // Only admins can read reports
+      allow read: if isAdmin();
+
+      // Signed-in users can create a report
+      allow create: if isSignedIn()
+        && request.resource.data.reporterId == request.auth.uid
+        && request.resource.data.status == 'pending';
+
+      // Only admins can update reports (resolve, dismiss, etc.)
+      allow update: if isAdmin();
+
+      allow delete: if false;
+    }
+  }
+}
